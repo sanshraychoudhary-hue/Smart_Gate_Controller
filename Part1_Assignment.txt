@@ -1,0 +1,164 @@
+part1 link - https://wokwi.com/projects/459617805518893057
+
+
+code - 
+
+#include <ESP32Servo.h>
+
+// --- Pin & Constant Definitions ---
+constexpr uint8_t trigPin = 5;
+constexpr uint8_t echoPin = 18;
+constexpr uint8_t servoPin = 13;
+constexpr uint8_t ledPin = 2;
+constexpr uint16_t thresholdDistance = 50; // cm
+
+Servo gateServo;
+
+// --- FSM States ---
+enum GateState {
+  IDLE,
+  OPENING,
+  OPEN_WAIT,
+  CLOSING
+};
+GateState currentState = IDLE; // Start with the gate closed
+
+// --- Timing & Tracking Variables ---
+uint32_t lastDistanceReadTime = 0;
+uint32_t lastServoMoveTime = 0;
+uint32_t lastLedBlinkTime = 0;
+uint32_t stateTimer = 0;
+
+constexpr uint16_t readInterval = 50;
+constexpr uint16_t servoStepInterval = 15;
+constexpr uint16_t ledBlinkInterval = 150;
+constexpr uint32_t gateHoldTime = 5000;
+
+int currentServoAngle = 0;
+
+// --- Noise Filtering ---
+uint8_t detectionCount = 0;
+constexpr uint8_t requiredDetections = 3;
+
+void setup() {
+  pinMode(trigPin, OUTPUT);
+  pinMode(echoPin, INPUT);
+  pinMode(ledPin, OUTPUT);
+
+  ESP32PWM::allocateTimer(0);
+  gateServo.setPeriodHertz(50);
+  gateServo.attach(servoPin, 500, 2400);
+  gateServo.write(currentServoAngle);
+
+  Serial.begin(115200);
+  Serial.println("System Ready. FSM active.");
+}
+
+// Non-blocking distance read
+uint32_t getDistance() {
+  digitalWrite(trigPin, LOW);
+  delayMicroseconds(2);
+  digitalWrite(trigPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trigPin, LOW);
+
+  uint32_t duration = pulseIn(echoPin, HIGH, 30000);
+  if (duration == 0) return 999; 
+  return duration * 0.034 / 2;
+}
+
+// Independent LED blinker
+void updateLED() {
+  if (millis() - lastLedBlinkTime >= ledBlinkInterval) {
+    lastLedBlinkTime = millis();
+    digitalWrite(ledPin, !digitalRead(ledPin));
+  }
+}
+
+void loop() {
+  uint32_t currentMillis = millis();
+  static uint32_t currentDistance = 999; 
+
+  // 1. Asynchronous Sensor Reading (Runs in the background of all states)
+  if (currentMillis - lastDistanceReadTime >= readInterval) {
+    lastDistanceReadTime = currentMillis;
+    currentDistance = getDistance();
+  }
+
+  // 2. The Finite State Machine
+  switch (currentState) {
+    
+    case IDLE:
+      // Gate closed, LED off. Wait for vehicle.
+      digitalWrite(ledPin, LOW);
+      
+      if (currentDistance < thresholdDistance) {
+        detectionCount++;
+        if (detectionCount >= requiredDetections) {
+          Serial.println("Vehicle detected. Transitioning to OPENING...");
+          currentState = OPENING;
+          detectionCount = 0; // Reset for next time
+        }
+      } else {
+        detectionCount = 0; 
+      }
+      break;
+
+    case OPENING:
+      // Move servo up, blink LED.
+      updateLED();
+      
+      if (currentMillis - lastServoMoveTime >= servoStepInterval) {
+        lastServoMoveTime = currentMillis;
+        currentServoAngle++;
+        gateServo.write(currentServoAngle);
+
+        if (currentServoAngle >= 90) {
+          Serial.println("Gate fully open. Transitioning to OPEN_WAIT...");
+          currentState = OPEN_WAIT;
+          stateTimer = currentMillis; // Start the 5-second countdown timer
+        }
+      }
+      break;
+
+    case OPEN_WAIT:
+      // Gate open, LED solid.
+      digitalWrite(ledPin, HIGH);
+
+      // Continuously reset the timer if a vehicle is parked under the gate
+      if (currentDistance < thresholdDistance) {
+        stateTimer = currentMillis; 
+      }
+
+      // Transition when 5 seconds have passed with a clear path
+      if (currentMillis - stateTimer >= gateHoldTime) {
+        Serial.println("Path clear for 5 seconds. Transitioning to CLOSING...");
+        currentState = CLOSING;
+      }
+      break;
+
+    case CLOSING:
+      // Move servo down, blink LED.
+      updateLED();
+
+      // SAFETY INTERRUPT: If a vehicle suddenly appears, immediately reopen!
+      if (currentDistance < thresholdDistance) {
+        Serial.println("Safety triggered! Vehicle detected while closing. Reopening...");
+        currentState = OPENING;
+        break; // Exit this case immediately
+      }
+      
+      if (currentMillis - lastServoMoveTime >= servoStepInterval) {
+        lastServoMoveTime = currentMillis;
+        currentServoAngle--;
+        gateServo.write(currentServoAngle);
+
+        if (currentServoAngle <= 0) {
+          Serial.println("Gate safely closed. Transitioning to IDLE...");
+          currentState = IDLE;
+        }
+      }
+      break;
+  }
+}
+
