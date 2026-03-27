@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Smart Gate</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="top-nav">
+        <h2>Smart Gate Dashboard</h2>
+        <span class="badge">System Online</span>
+    </div>
+
+    <div class="wrapper">
+        <!-- Main Gate Status -->
+        <div class="card center-text">
+            <h3>Live Gate Status</h3>
+            <h1 id="gate-text" class="status-closed">Gate Closed</h1>
+            <p id="timer-text" style="display: none;">Closing in <span id="time-left">5</span>s...</p>
+        </div>
+
+        <div class="row">
+            <!-- Controls -->
+            <div class="card box">
+                <h3>Sensor Control</h3>
+                <p>Click the button to simulate a car triggering the ultrasonic sensor.</p>
+                <button id="sim-btn">Trigger Sensor</button>
+            </div>
+
+            <!-- Log Box -->
+            <div class="card box">
+                <h3>Logs</h3>
+                <div id="log-container"></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
